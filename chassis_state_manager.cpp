@@ -49,8 +49,6 @@ constexpr auto CHASSIS_STATE_POWERCYCLE_TGT_FMT =
     "obmc-chassis-powercycle@{}.target";
 constexpr auto AUTO_POWER_RESTORE_SVC_FMT =
     "phosphor-discover-system-state@{}.service";
-constexpr auto ACTIVE_STATE = "active";
-constexpr auto ACTIVATING_STATE = "activating";
 
 // Details at https://upower.freedesktop.org/docs/Device.html
 constexpr uint TYPE_UPS = 3;
@@ -125,9 +123,10 @@ void Chassis::determineInitialState()
                 // was not a pinhole reset, log an error
                 if (lastState == PowerState::On)
                 {
-                    info("Chassis{CHASSIS_ID}: Chassis power was on before the "
-                         "BMC reboot and it is off now",
-                         "CHASSIS_ID", id);
+                    warning(
+                        "Chassis{CHASSIS_ID}: Chassis power was on before the "
+                        "BMC reboot and it is off now",
+                        "CHASSIS_ID", id);
 
                     // Reset host sensors since system is off now
                     // Ensure Power Leds are off.
@@ -297,10 +296,10 @@ bool Chassis::determineStatusOfUPSPower()
                 }
                 else
                 {
-                    info("Chassis{CHASSIS_ID}: UPS is not fully charged: "
-                         "{UPS_STATE}",
-                         "CHASSIS_ID", id, "UPS_STATE",
-                         std::get<uint>(properties["State"]));
+                    warning("Chassis{CHASSIS_ID}: UPS is not fully charged: "
+                            "{UPS_STATE}",
+                            "CHASSIS_ID", id, "UPS_STATE",
+                            std::get<uint>(properties["State"]));
                     server::Chassis::currentPowerStatus(
                         PowerStatus::UninterruptiblePowerSupply);
                     return false;
@@ -317,10 +316,10 @@ bool Chassis::determineStatusOfUPSPower()
                 }
                 else
                 {
-                    info("Chassis{CHASSIS_ID}: UPS Battery Level is Low: "
-                         "{UPS_BAT_LEVEL}",
-                         "CHASSIS_ID", id, "UPS_BAT_LEVEL",
-                         std::get<uint>(properties["BatteryLevel"]));
+                    warning("Chassis{CHASSIS_ID}: UPS Battery Level is Low: "
+                            "{UPS_BAT_LEVEL}",
+                            "CHASSIS_ID", id, "UPS_BAT_LEVEL",
+                            std::get<uint>(properties["BatteryLevel"]));
                     server::Chassis::currentPowerStatus(
                         PowerStatus::UninterruptiblePowerSupply);
                     return false;
@@ -391,7 +390,7 @@ bool Chassis::determineStatusOfPSUPower()
 
                 if (status == decoratorServer::PowerSystemInputs::Status::Fault)
                 {
-                    info(
+                    warning(
                         "Chassis{CHASSIS_ID}: Power System Inputs status is in "
                         "Fault state",
                         "CHASSIS_ID", id);
@@ -525,53 +524,6 @@ void Chassis::restartUnit(const std::string& sysdUnit)
     return;
 }
 
-bool Chassis::stateActive(const std::string& target)
-{
-    std::variant<std::string> currentState;
-    sdbusplus::object_path unitTargetPath;
-
-    auto method =
-        this->bus.new_method_call(SYSTEMD_SERVICE, SYSTEMD_OBJ_PATH,
-                                  SYSTEMD_MANAGER_INTERFACE, "GetUnit");
-
-    method.append(target);
-
-    try
-    {
-        auto result = this->bus.call(method);
-        result.read(unitTargetPath);
-    }
-    catch (const sdbusplus::exception_t& e)
-    {
-        error("Chassis{CHASSIS_ID}: Error in GetUnit call: {ERROR}",
-              "CHASSIS_ID", id, "ERROR", e);
-        return false;
-    }
-
-    method = this->bus.new_method_call(
-        SYSTEMD_SERVICE,
-        static_cast<const std::string&>(unitTargetPath).c_str(),
-        PROPERTY_INTERFACE, "Get");
-
-    method.append(SYSTEMD_UNIT_INTERFACE, "ActiveState");
-
-    try
-    {
-        auto result = this->bus.call(method);
-        result.read(currentState);
-    }
-    catch (const sdbusplus::exception_t& e)
-    {
-        error("Chassis{CHASSIS_ID}: Error in ActiveState Get: {ERROR}",
-              "CHASSIS_ID", id, "ERROR", e);
-        return false;
-    }
-
-    const auto& currentStateStr = std::get<std::string>(currentState);
-    return currentStateStr == ACTIVE_STATE ||
-           currentStateStr == ACTIVATING_STATE;
-}
-
 int Chassis::sysStateChange(sdbusplus::message_t& msg)
 {
     sdbusplus::object_path newStateObjPath;
@@ -595,7 +547,7 @@ int Chassis::sysStateChange(sdbusplus::message_t& msg)
     }
 
     if ((newStateUnit == std::format(CHASSIS_STATE_POWEROFF_TGT_FMT, id)) &&
-        (newStateResult == "done") && (stateActive(newStateUnit)))
+        (newStateResult == "done") && (utils::stateActive(bus, newStateUnit)))
     {
         info("Chassis{CHASSIS_ID}: Received signal that power OFF is complete",
              "CHASSIS_ID", id);
@@ -603,7 +555,8 @@ int Chassis::sysStateChange(sdbusplus::message_t& msg)
         this->setStateChangeTime();
     }
     else if ((newStateUnit == systemdTargetTable[Transition::On]) &&
-             (newStateResult == "done") && (stateActive(newStateUnit)))
+             (newStateResult == "done") &&
+             (utils::stateActive(bus, newStateUnit)))
     {
         info("Chassis{CHASSIS_ID}: Received signal that power ON is complete",
              "CHASSIS_ID", id);
@@ -634,9 +587,10 @@ Chassis::Transition Chassis::requestedPowerTransition(Transition value)
     {
         if ((value != Transition::Off) && (!utils::isBmcReady(this->bus)))
         {
-            info("Chassis{CHASSIS_ID}: BMC State is not Ready so no chassis on "
-                 "operations allowed",
-                 "CHASSIS_ID", id);
+            warning(
+                "Chassis{CHASSIS_ID}: BMC State is not Ready so no chassis on "
+                "operations allowed",
+                "CHASSIS_ID", id);
             throw sdbusplus::xyz::openbmc_project::State::Chassis::Error::
                 BMCNotReady();
         }
@@ -649,9 +603,9 @@ Chassis::Transition Chassis::requestedPowerTransition(Transition value)
     if ((value != Transition::Off) &&
         (phosphor::state::manager::utils::isFirmwareUpdating(this->bus)))
     {
-        info("Chassis{CHASSIS_ID}: Firmware being updated, reject the "
-             "transition request",
-             "CHASSIS_ID", id);
+        warning("Chassis{CHASSIS_ID}: Firmware being updated, reject the "
+                "transition request",
+                "CHASSIS_ID", id);
         throw sdbusplus::xyz::openbmc_project::Common::Error::Unavailable();
     }
 #endif // CHECK_FWUPDATE_BEFORE_DO_TRANSITION

@@ -2,12 +2,15 @@
 
 #include "chassis_state_manager_smp.hpp"
 
+#include "utils.hpp"
+
 #include <phosphor-logging/elog-errors.hpp>
 #include <phosphor-logging/lg2.hpp>
 #include <sdbusplus/exception.hpp>
 #include <xyz/openbmc_project/Common/error.hpp>
 #include <xyz/openbmc_project/Inventory/Item/common.hpp>
 
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <iostream>
@@ -48,7 +51,13 @@ ChassisSMP::ChassisSMP(sdbusplus::bus_t& bus,
         sdbusRule::type::signal() + sdbusRule::member("JobNew") +
             sdbusRule::path("/org/freedesktop/systemd1") +
             sdbusRule::interface("org.freedesktop.systemd1.Manager"),
-        [this](sdbusplus::message_t& m) { sysStateChangeJobNew(m); })
+        [this](sdbusplus::message_t& m) { sysStateChangeJobNew(m); }),
+    systemdSignalJobRemoved(
+        bus,
+        sdbusRule::type::signal() + sdbusRule::member("JobRemoved") +
+            sdbusRule::path("/org/freedesktop/systemd1") +
+            sdbusRule::interface("org.freedesktop.systemd1.Manager"),
+        [](sdbusplus::message_t& m) { sysStateChangeJobRemoved(m); })
 {
     if (numChassis == 0)
     {
@@ -448,7 +457,6 @@ ChassisSMP::PowerState ChassisSMP::currentPowerState(PowerState value)
 
 bool ChassisSMP::isChassisPresent(size_t chassisId)
 {
-    constexpr auto inventoryBusName = "xyz.openbmc_project.Inventory.Manager";
     constexpr auto inventoryObjPathFmt =
         "/xyz/openbmc_project/inventory/system/chassis{}";
 
@@ -457,8 +465,11 @@ bool ChassisSMP::isChassisPresent(size_t chassisId)
 
     try
     {
-        auto method = bus.new_method_call(inventoryBusName, inventoryPath,
-                                          PROPERTY_INTERFACE, "Get");
+        auto inventoryBusName =
+            utils::getService(bus, inventoryPath, InventoryItem::interface);
+
+        auto method = bus.new_method_call(
+            inventoryBusName.c_str(), inventoryPath, PROPERTY_INTERFACE, "Get");
         method.append(InventoryItem::interface,
                       InventoryItem::property_names::present);
 
@@ -556,6 +567,16 @@ void ChassisSMP::sysStateChangeJobNew(sdbusplus::message_t& msg)
         if ((currentRequestedTransition == Transition::Off) &&
             (currentPowerState == PowerState::Off))
         {
+            auto chassisOnFile = std::format(CHASSIS_ON_FILE, 0);
+            if (std::filesystem::exists(chassisOnFile))
+            {
+                info(
+                    "Chassis0: BMC-reset recovery path detected ({CHASSIS_ON_FILE} "
+                    "exists). Skipping fan-out to physical chassis instances",
+                    "CHASSIS_ON_FILE", chassisOnFile);
+                return;
+            }
+
             info("Chassis0: Chassis 0 poweron target started while "
                  "in state {POWER_STATE}, forwarding to all chassis instances",
                  "POWER_STATE", currentPowerState);
@@ -587,4 +608,35 @@ void ChassisSMP::sysStateChangeJobNew(sdbusplus::message_t& msg)
     }
 }
 
+void ChassisSMP::sysStateChangeJobRemoved(sdbusplus::message_t& msg)
+{
+    uint32_t newStateID{};
+    sdbusplus::object_path newStateObjPath;
+    std::string newStateUnit{};
+    std::string newStateResult{};
+
+    msg.read(newStateID, newStateObjPath, newStateUnit, newStateResult);
+
+    // When obmc-chassis-poweron@0.target completes successfully, remove the
+    // temporary file that was created to indicate chassis power was on when the
+    // BMC rebooted. This mirrors the same logic in the standard chassis
+    // manager's sysStateChange(). We must do this here (on JobRemoved) rather
+    // than during the initial aggregation so that we do not race with
+    // phosphor-reset-chassis-running@0.service, which creates the file and runs
+    // concurrently with our startup aggregation.
+    if ((newStateUnit == CHASSIS_POWERON_TARGET) && (newStateResult == "done"))
+    {
+        info("Chassis0: Received signal that chassis 0 poweron target is "
+             "complete, clearing chassis@0-on file if present");
+
+        auto chassisFile = std::format(CHASSIS_ON_FILE, 0);
+        std::error_code ec;
+        std::filesystem::remove(chassisFile, ec);
+        if (ec)
+        {
+            error("Failed to remove chassis@0-on file {PATH}: {EC}", "PATH",
+                  chassisFile, "EC", ec.message());
+        }
+    }
+}
 } // namespace phosphor::state::manager

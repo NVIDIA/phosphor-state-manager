@@ -222,18 +222,6 @@ class Host : public HostInherit
     void executeTransition(Transition tranReq);
 
     /**
-     * @brief Determine if target is active
-     *
-     * This function determines if the target is active and
-     * helps prevent misleading log recorded states.
-     *
-     * @param[in] target - Target string to check on
-     *
-     * @return boolean corresponding to state active
-     **/
-    bool stateActive(const std::string& target);
-
-    /**
      * @brief Determine if auto reboot flag is set
      *
      * @return boolean corresponding to current auto_reboot setting
@@ -394,6 +382,11 @@ class Host : public HostInherit
      * @return string - systemd target name of Requested transition
      */
     const std::string& getTarget(Transition tranReq);
+
+    /**
+     * Remove the host running sentinel file if it exists
+     **/
+    void removeRunningFile();
 
     /** @brief Persistent sdbusplus DBus bus connection. */
     sdbusplus::bus_t& bus;

@@ -2,7 +2,7 @@
 
 #include "scheduled_host_transition.hpp"
 
-#include <getopt.h>
+#include <CLI/CLI.hpp>
 
 #include <phosphor-logging/lg2.hpp>
 #include <sdbusplus/bus.hpp>
@@ -18,24 +18,9 @@ int main(int argc, char** argv)
 try
 {
     size_t hostId = 0;
-
-    int arg;
-    int optIndex = 0;
-
-    static struct option longOpts[] = {
-        {"host", required_argument, nullptr, 'h'}, {nullptr, 0, nullptr, 0}};
-
-    while ((arg = getopt_long(argc, argv, "h:", longOpts, &optIndex)) != -1)
-    {
-        switch (arg)
-        {
-            case 'h':
-                hostId = std::stoul(optarg);
-                break;
-            default:
-                break;
-        }
-    }
+    CLI::App app{"Phosphor scheduled host transition"};
+    app.add_option("--host", hostId, "Host instance id");
+    CLI11_PARSE(app, argc, argv);
 
     namespace fs = std::filesystem;
 
