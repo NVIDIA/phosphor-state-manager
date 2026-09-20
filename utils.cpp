@@ -82,7 +82,6 @@ std::string getService(sdbusplus::bus_t& bus,
 
     mapper.append(path.string(), std::vector<std::string>({interface}));
 
-
     std::vector<std::pair<std::string, std::vector<std::string>>>
         mapperResponse;
     try

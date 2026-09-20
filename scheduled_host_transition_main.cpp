@@ -3,7 +3,6 @@
 #include "scheduled_host_transition.hpp"
 
 #include <CLI/CLI.hpp>
-
 #include <phosphor-logging/lg2.hpp>
 #include <sdbusplus/bus.hpp>
 
