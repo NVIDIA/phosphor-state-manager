@@ -310,7 +310,7 @@ class CategoryInterfaceReady : public InterfaceIntfInherit, StateMachineHandler
         // populate default state
         setPropertyValue(stateProperty, defaultState);
         // populate type
-        setPropertyValue("InterfaceType", featureType);
+        setPropertyValue("Type", featureType);
 
         init(bus);
 
