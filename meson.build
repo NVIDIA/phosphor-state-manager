@@ -429,6 +429,24 @@ if build_tests.allowed()
     )
 
     test(
+        'test_leak_latch',
+        executable(
+            'test_leak_latch',
+            './test/test_leak_latch.cpp',
+            'utils.cpp',
+            dependencies: [
+                gtest,
+                libgpiod,
+                phosphorlogging,
+                sdbusplus,
+                sdeventplus,
+            ],
+            implicit_include_directories: true,
+            include_directories: '../',
+        ),
+    )
+
+    test(
         'test_hypervisor_state',
         executable(
             'test_hypervisor_state',

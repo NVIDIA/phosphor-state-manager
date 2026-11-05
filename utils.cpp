@@ -14,6 +14,7 @@
 #include <chrono>
 #include <filesystem>
 #include <format>
+#include <system_error>
 
 namespace phosphor
 {
@@ -319,6 +320,27 @@ bool isFirmwareUpdating(sdbusplus::bus_t& bus)
     return !mapperResponse.empty();
 }
 #endif // CHECK_FWUPDATE_BEFORE_DO_TRANSITION
+
+bool isLeakCritical(const char* latchDir)
+{
+    std::error_code ec;
+    std::filesystem::directory_iterator it(latchDir, ec);
+    if (ec)
+    {
+        /* No directory means no leak daemon has ever latched one. Anything
+         * else leaves the leak state unknown, so treat it as unsafe rather
+         * than powering the host into a possible leak.
+         */
+        if (ec == std::errc::no_such_file_or_directory)
+        {
+            return false;
+        }
+        error("Unable to read leak latch directory {PATH}: {ERROR}", "PATH",
+              latchDir, "ERROR", ec.message());
+        return true;
+    }
+    return it != std::filesystem::end(it);
+}
 
 } // namespace utils
 } // namespace manager

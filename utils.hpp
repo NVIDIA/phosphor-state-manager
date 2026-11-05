@@ -5,6 +5,8 @@
 #include <sdbusplus/bus.hpp>
 #include <xyz/openbmc_project/Logging/Entry/server.hpp>
 
+constexpr auto leakLatchDir = "/var/lib/leak-detect";
+
 namespace phosphor
 {
 namespace state
@@ -124,6 +126,12 @@ bool waitBmcReady(sdbusplus::bus_t& bus, std::chrono::seconds timeout);
  */
 bool isFirmwareUpdating(sdbusplus::bus_t& bus);
 #endif // CHECK_FWUPDATE_BEFORE_DO_TRANSITION
+
+/** @brief Determine if a leak detector has latched a critical leak
+ *
+ * @return true when at least one detector is latched critical
+ */
+bool isLeakCritical(const char* latchDir = leakLatchDir);
 
 } // namespace utils
 } // namespace manager

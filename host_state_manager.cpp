@@ -334,7 +334,21 @@ void Host::sysStateChangeJobRemoved(sdbusplus::message_t& msg)
         if (Host::isAutoReboot())
         {
             info("Beginning reboot...");
-            Host::requestedHostTransition(server::Host::Transition::Reboot);
+            try
+            {
+                Host::requestedHostTransition(server::Host::Transition::Reboot);
+            }
+            catch (const std::exception& e)
+            {
+                error("Auto reboot rejected: {ERROR}, maintaining quiesce",
+                      "ERROR", e.what());
+                this->currentHostState(server::Host::HostState::Quiesced);
+            }
+            catch (...)
+            {
+                error("Auto reboot rejected, maintaining quiesce");
+                this->currentHostState(server::Host::HostState::Quiesced);
+            }
         }
         else
         {
@@ -455,6 +469,14 @@ Host::Transition Host::requestedHostTransition(Transition value)
         throw sdbusplus::exception::SdBusError(-EINVAL, "internal_exception");
     }
 #endif
+
+    if ((value != server::Host::Transition::Off) &&
+        (value != server::Host::Transition::ForceOff) &&
+        phosphor::state::manager::utils::isLeakCritical())
+    {
+        info("Critical leak detected, reject the transition request");
+        throw sdbusplus::xyz::openbmc_project::Common::Error::Unavailable();
+    }
 
     // If this is not a power off request then we need to
     // decrement the reboot counter.  This code should

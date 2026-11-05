@@ -123,6 +123,12 @@ int main(int argc, char** argv)
 #endif // RUN_APR_ON_SOFTWARE_RESET
 #endif
 
+    if (phosphor::state::manager::utils::isLeakCritical())
+    {
+        info("Critical leak detected, skipping power restore policy this boot");
+        return 0;
+    }
+
     /* The logic here is to first check the one-time PowerRestorePolicy setting.
      * If this property is not the default then look at the persistent
      * user setting in the non one-time object, otherwise honor the one-time
@@ -141,6 +147,7 @@ int main(int argc, char** argv)
     methodUserSetting.append(powerRestoreIntf, "PowerRestorePolicy");
 
     std::variant<std::string> result;
+    bool oneTimeSet = false;
     try
     {
         auto reply = bus.call(methodOneTime);
@@ -159,14 +166,25 @@ int main(int argc, char** argv)
         }
         else
         {
-            // one_time setting was set so we're going to use it. Reset it
-            // to default for next time.
-            info("One time set, use it and reset to default");
+            // one_time setting was set so we're going to use it. It is reset
+            // to default only once this boot has acted on it, so a boot that
+            // is refused or that fails leaves it for a boot that can honor it.
+            info("One time set, use it");
+            oneTimeSet = true;
+        }
+
+        auto consumeOneTime = [&bus, &settings, &oneTimeSet]() {
+            if (!oneTimeSet)
+            {
+                return;
+            }
+            info("One time policy applied, reset to default");
             phosphor::state::manager::utils::setProperty(
                 bus, settings.powerRestorePolicyOneTime, powerRestoreIntf,
                 "PowerRestorePolicy",
                 convertForMessage(RestorePolicy::Policy::None));
-        }
+            oneTimeSet = false;
+        };
 
         auto methodUserSettingDelay = bus.new_method_call(
             settings.service(settings.powerRestorePolicy, powerRestoreIntf)
@@ -200,6 +218,12 @@ int main(int argc, char** argv)
 #else
             std::this_thread::sleep_for(powerRestoreDelayUsec);
 #endif
+            if (phosphor::state::manager::utils::isLeakCritical())
+            {
+                info(
+                    "Critical leak detected during restore delay, not powering host on");
+                return 0;
+            }
             // In case no value of restart cause was saved, set to
             // PowerPolicyAlwaysOn
             if (server::Host::convertRestartCauseFromString(
@@ -216,6 +240,7 @@ int main(int argc, char** argv)
             phosphor::state::manager::utils::setProperty(
                 bus, hostPath, HostState::interface, "RequestedHostTransition",
                 convertForMessage(server::Host::Transition::On));
+            consumeOneTime();
         }
         // Always execute power on if AlwaysOn is set, otherwise check config
         // option (and AC loss status) on whether to execute other policy
@@ -225,6 +250,7 @@ int main(int argc, char** argv)
         {
             info(
                 "Chassis power was not on prior to BMC reboot so do not run any further power policy");
+            consumeOneTime();
             return 0;
         }
 #endif
@@ -250,6 +276,7 @@ int main(int argc, char** argv)
                     "RequestedHostTransition",
                     convertForMessage(server::Host::Transition::Off));
             }
+            consumeOneTime();
         }
         else if (RestorePolicy::Policy::Restore ==
                  RestorePolicy::convertPolicyFromString(powerPolicy))
@@ -261,6 +288,12 @@ int main(int argc, char** argv)
 #else
             std::this_thread::sleep_for(powerRestoreDelayUsec);
 #endif
+            if (phosphor::state::manager::utils::isLeakCritical())
+            {
+                info(
+                    "Critical leak detected during restore delay, not powering host on");
+                return 0;
+            }
             // In case no value of restart cause was saved, set to
             // PowerPolicyPreviousState
             if (server::Host::convertRestartCauseFromString(
@@ -291,6 +324,7 @@ int main(int argc, char** argv)
                     "RequestedHostTransition",
                     convertForMessage(server::Host::Transition::On));
             }
+            consumeOneTime();
         }
     }
     catch (const sdbusplus::exception_t& e)
