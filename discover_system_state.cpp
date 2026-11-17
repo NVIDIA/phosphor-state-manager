@@ -16,10 +16,13 @@
 #include <xyz/openbmc_project/State/BMC/client.hpp>
 #include <xyz/openbmc_project/State/Host/client.hpp>
 
+#include <algorithm>
+#include <array>
 #include <filesystem>
 #include <iostream>
 #include <map>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace phosphor
@@ -294,8 +297,32 @@ int main(int argc, char** argv)
     {
         error("Error during power restore policy application: {ERROR}", "ERROR",
               e);
+
+        // A provider that answered and refused leaves the system in a known
+        // state, so power restore is skipped for this boot and a later one
+        // retries. A provider that is not there at all means discovery never
+        // ran, and the caller has to be able to tell those apart.
+        static constexpr std::array dependencyMissing{
+            "xyz.openbmc_project.Common.Error.ResourceNotFound",
+            "org.freedesktop.DBus.Error.ServiceUnknown",
+            "org.freedesktop.DBus.Error.NameHasNoOwner",
+            "org.freedesktop.DBus.Error.UnknownObject",
+        };
+
+        const auto* name = e.name();
+        if (name != nullptr &&
+            std::ranges::any_of(dependencyMissing, [name](const char* known) {
+                return std::string_view(name) == known;
+            }))
+        {
+            error(
+                "State discovery dependency is unavailable, reporting failure: {NAME}",
+                "NAME", name);
+            return 1;
+        }
+
         info(
-            "Skipping power restore this boot due to D-Bus error (e.g. service unavailable, transition rejected)");
+            "Skipping power restore this boot due to D-Bus error (e.g. transition rejected)");
         return 0;
     }
 
